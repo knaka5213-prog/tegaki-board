@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>てがき掲示板</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Zen+Maru+Gothic:wght@500;700&display=swap">
+<style>
+:root{--board:#c49a6c;--dot:#b0855a;--ink:#2a2118;--bar:#fffaf2;--line:#2a211826;color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--board:#5a4430;--dot:#4a3726;--ink:#f3eadf;--bar:#2b241d;--line:#f3eadf2e;color-scheme:dark}}
+:root[data-theme="dark"]{--board:#5a4430;--dot:#4a3726;--ink:#f3eadf;--bar:#2b241d;--line:#f3eadf2e;color-scheme:dark}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+html,body{margin:0;min-height:100%}
+body{font-family:"Zen Maru Gothic","Hiragino Maru Gothic ProN","Yu Gothic",sans-serif;background:var(--board) radial-gradient(var(--dot) 1.2px,transparent 1.5px) 0 0/9px 9px;color:var(--ink)}
+body::before{content:"";position:fixed;inset:0 0 auto;height:env(safe-area-inset-top,0px);z-index:10;background:var(--bar)}
+header{position:sticky;top:env(safe-area-inset-top,0px);z-index:5;display:flex;align-items:center;gap:12px;justify-content:space-between;padding:12px 20px;background:var(--bar);border-bottom:1px solid var(--line)}
+h1{font-size:1.35rem;margin:0}
+#status{font-size:.8rem;opacity:.7;flex:1}
+button{font:inherit;cursor:pointer;border:1px solid transparent;border-radius:999px;padding:10px 20px;background:var(--ink);color:var(--bar);font-weight:700}
+button:focus-visible{outline:3px solid #3d7be0;outline-offset:2px}
+.board{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:32px;padding:32px 22px 64px}
+.note{position:relative;aspect-ratio:4/3;padding:0;border-radius:2px;box-shadow:0 8px 16px #0004;transform:rotate(var(--r));transition:transform .15s}
+.note:active{transform:rotate(0) scale(.98)}
+.note img{width:100%;height:100%;display:block}
+.note::before{content:"";position:absolute;top:-7px;left:50%;width:16px;height:16px;margin-left:-8px;border-radius:50%;background:radial-gradient(circle at 35% 35%,#ff8a7a,#b3261e);box-shadow:0 2px 3px #0005}
+.note time{position:absolute;right:8px;bottom:6px;font-size:.7rem;color:#2a2118a0;font-weight:500}
+.empty{grid-column:1/-1;text-align:center;padding:60px 20px;background:var(--bar);border-radius:12px;max-width:420px;margin:0 auto}
+.ed{position:fixed;inset:0;z-index:20;background:#000b;display:none;align-items:center;justify-content:center;padding:max(12px,env(safe-area-inset-top,0px)) 12px max(12px,env(safe-area-inset-bottom,0px))}
+.ed.open{display:flex}
+.panel{background:var(--bar);border-radius:14px;padding:12px;width:min(920px,100%);max-height:100%;overflow:auto}
+.tools{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:10px}
+.tools button,.ghost{background:transparent;color:var(--ink);border-color:var(--line);padding:8px 14px}
+.tools button.on{background:var(--ink);color:var(--bar)}
+.tools .sw{width:34px;height:34px;padding:0;border:3px solid transparent}
+.tools .sw.on{border-color:var(--ink);background:var(--c)}
+.sep{width:1px;height:28px;background:var(--line);margin:0 4px}
+canvas{width:100%;aspect-ratio:4/3;touch-action:none;display:block;border-radius:2px;cursor:crosshair}
+.foot{display:flex;gap:8px;justify-content:flex-end;margin-top:10px;flex-wrap:wrap}
+.danger{background:#b3261e;color:#fff}
+</style>
+</head>
+<body>
+<header><h1>てがき掲示板</h1><span id="status" role="status"></span><button id="new">＋ 書いて貼る</button></header>
+<main class="board" id="board"></main>
+<div class="ed" id="ed" role="dialog" aria-modal="true" aria-label="メモを書く">
+ <div class="panel">
+  <div class="tools" id="tools">
+   <button class="sw on" data-ink="#1d1d1d" style="--c:#1d1d1d;background:#1d1d1d" aria-label="黒ペン"></button>
+   <button class="sw" data-ink="#d0312d" style="--c:#d0312d;background:#d0312d" aria-label="赤ペン"></button>
+   <button class="sw" data-ink="#1f5fbf" style="--c:#1f5fbf;background:#1f5fbf" aria-label="青ペン"></button>
+   <button data-size="3">細</button><button data-size="7" class="on">太</button>
+   <button id="eraser">消しゴム</button>
+   <span class="sep"></span>
+   <button id="undo">元に戻す</button><button id="clear">全部消す</button>
+   <span class="sep"></span>
+   <span id="papers"></span>
+  </div>
+  <canvas id="cv"></canvas>
+  <div class="foot"><button class="danger" id="del">削除</button><button class="ghost" id="cancel">やめる</button><button id="save">貼る</button></div>
+ </div>
+</div>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+<script>
+// ▼ Firebaseの設定をここに貼り付けてください（手順は説明を参照）
+const firebaseConfig = {
+  apiKey: "AIzaSyAsO3rAFGtf9dd-ZiFzFKbN3vjjME07KwU",
+  authDomain: "test-f46e2.firebaseapp.com",
+  projectId: "test-f46e2",
+  appId: "1:709997631175:web:c934cec0a535ff0c3d90e2"
+};
+// ▲ ここまで
+
+const $=s=>document.querySelector(s);
+const W=800,H=600,PAPERS=['#fff27a','#bfe3ff','#ffc9d6','#cff3b8'];
+let notes=[],col=null,cur=null,paper=PAPERS[0],ink='#1d1d1d',size=7,erase=false,undo=[],penSeen=false,drawing=null,armDel=false;
+const status=t=>$('#status').textContent=t||'';
+const cv=$('#cv'),ctx=cv.getContext('2d');cv.width=W;cv.height=H;
+
+// 掲示板ごとの合言葉（URLの # 以降）。リンクを知っている人だけが同じボードを使えます
+let board=decodeURIComponent(location.hash.slice(1));
+if(!/^[\w-]{12,64}$/.test(board)){board=Array.from(crypto.getRandomValues(new Uint8Array(12)),b=>'abcdefghijkmnpqrstuvwxyz23456789'[b%32]).join('');history.replaceState(null,'','#'+board)}
+
+function tilt(id){let h=0;for(const c of id)h=(h*31+c.charCodeAt(0))|0;return((Math.abs(h)%5)-2)*.9+'deg'}
+function render(){
+ const b=$('#board');b.replaceChildren();
+ if(!notes.length){const e=document.createElement('div');e.className='empty';e.textContent='まだ何も貼られていません。「＋ 書いて貼る」から最初のメモを書きましょう。このページのリンクを共有すると、みんなで同じ掲示板を使えます。';b.append(e);return}
+ [...notes].sort((a,c)=>(c.t||0)-(a.t||0)).forEach(n=>{
+  const el=document.createElement('button');el.className='note';el.style.background=PAPERS.includes(n.paper)?n.paper:PAPERS[0];el.style.setProperty('--r',tilt(n.id));el.setAttribute('aria-label','メモを開いて修正');
+  if(typeof n.img==='string'&&n.img.startsWith('data:image/')){const i=document.createElement('img');i.src=n.img;i.alt='';el.append(i)}
+  const tm=document.createElement('time');tm.textContent=new Date(n.t||0).toLocaleString('ja-JP',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'});el.append(tm);
+  el.onclick=()=>open(n);b.append(el)});
+}
+
+const pp=$('#papers');PAPERS.forEach(c=>{const s=document.createElement('button');s.className='sw';s.style.cssText=`--c:${c};background:${c}`;s.dataset.paper=c;s.setAttribute('aria-label','紙の色');pp.append(s)});
+function setPaper(c){paper=c;cv.style.background=c;pp.querySelectorAll('.sw').forEach(s=>s.classList.toggle('on',s.dataset.paper===c))}
+$('#tools').onclick=e=>{const t=e.target.closest('button');if(!t)return;
+ if(t.dataset.ink){ink=t.dataset.ink;erase=false;$('#eraser').classList.remove('on');document.querySelectorAll('[data-ink]').forEach(x=>x.classList.toggle('on',x===t))}
+ if(t.dataset.size){size=+t.dataset.size;document.querySelectorAll('[data-size]').forEach(x=>x.classList.toggle('on',x===t))}
+ if(t.dataset.paper)setPaper(t.dataset.paper)};
+$('#eraser').onclick=()=>{erase=!erase;$('#eraser').classList.toggle('on',erase)};
+const snap=()=>{undo.push(ctx.getImageData(0,0,W,H));if(undo.length>30)undo.shift()};
+$('#undo').onclick=()=>{const u=undo.pop();if(u)ctx.putImageData(u,0,0)};
+$('#clear').onclick=()=>{snap();ctx.clearRect(0,0,W,H)};
+
+function open(n){cur=n||null;undo=[];armDel=false;$('#del').textContent='削除';$('#del').hidden=!n;
+ ctx.clearRect(0,0,W,H);setPaper(n&&PAPERS.includes(n.paper)?n.paper:PAPERS[0]);
+ if(n&&typeof n.img==='string'&&n.img.startsWith('data:image/')){const im=new Image();im.onload=()=>ctx.drawImage(im,0,0,W,H);im.src=n.img}
+ $('#ed').classList.add('open')}
+const close=()=>$('#ed').classList.remove('open');
+$('#new').onclick=()=>open(null);$('#cancel').onclick=close;
+
+const pos=e=>{const r=cv.getBoundingClientRect();return[(e.clientX-r.left)*W/r.width,(e.clientY-r.top)*H/r.height]};
+cv.addEventListener('pointerdown',e=>{
+ if(e.pointerType==='pen')penSeen=true;
+ if(penSeen&&e.pointerType==='touch')return; // ペン使用中は手のひらを無視
+ if(drawing)return;cv.setPointerCapture(e.pointerId);snap();
+ drawing={id:e.pointerId,p:pos(e)};
+ ctx.globalCompositeOperation=erase?'destination-out':'source-over';ctx.strokeStyle=ctx.fillStyle=ink;ctx.lineCap=ctx.lineJoin='round';
+ const w=erase?size*5:size;ctx.beginPath();ctx.arc(...drawing.p,w/2,0,7);ctx.fill()});
+cv.addEventListener('pointermove',e=>{if(!drawing||e.pointerId!==drawing.id)return;
+ for(const ev of (e.getCoalescedEvents?.()||[e])){const p=pos(ev);
+  const pr=ev.pointerType==='pen'&&ev.pressure?ev.pressure*1.5+.3:1;
+  ctx.lineWidth=(erase?size*5:size)*pr;ctx.beginPath();ctx.moveTo(...drawing.p);ctx.lineTo(...p);ctx.stroke();drawing.p=p}});
+const end=e=>{if(drawing&&e.pointerId===drawing.id)drawing=null};
+cv.addEventListener('pointerup',end);cv.addEventListener('pointercancel',end);
+
+$('#save').onclick=async()=>{
+ if(!col){status('掲示板につながっていないため保存できません');return}
+ const data={img:cv.toDataURL('image/png'),paper,t:cur?.t||Date.now()};
+ try{await(cur?col.doc(cur.id):col.doc()).set(data);status('');close()}catch{status('保存できませんでした。通信状態とFirebaseの設定を確認してください')}};
+$('#del').onclick=async()=>{
+ if(!armDel){armDel=true;$('#del').textContent='もう一度押すと削除';return}
+ try{await col.doc(cur.id).delete();close()}catch{status('削除できませんでした')}};
+
+render();
+if(firebaseConfig.apiKey==='ここに貼る'||!window.firebase){status('Firebaseの設定がまだです（ファイル内の firebaseConfig を書き換えてください）')}
+else{
+ status('読み込み中…');
+ firebase.initializeApp(firebaseConfig);
+ col=firebase.firestore().collection('boards').doc(board).collection('notes');
+ col.onSnapshot(s=>{status('');notes=s.docs.map(d=>({id:d.id,...d.data()}));render()},()=>status('掲示板を読み込めませんでした。Firestoreのルール設定を確認してください'));
+}
+</script>
+</body>
+</html>
